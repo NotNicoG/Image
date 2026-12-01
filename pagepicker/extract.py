@@ -1,0 +1,316 @@
+"""Pick the most readable still of each sheet of paper shown in a video.
+
+Pipeline
+--------
+1. Sample the video a few times per second. For each sample, find the paper
+   (largest bright, unsaturated blob), measure how sharp it is, and compute
+   ORB features inside it.
+2. Drop samples with almost no detail (pages being swapped, hands moving).
+3. Group the remaining samples into pages: two samples show the same page if
+   their features agree on a single homography. Showing a page twice still
+   yields one group.
+4. For each page, re-read the video around its best samples at full
+   resolution and at every frame, and keep the sharpest one.
+"""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Callable
+
+import cv2
+import numpy as np
+
+log = logging.getLogger(__name__)
+
+ANALYSIS_LONG_SIDE = 720   # frames are shrunk to this for analysis
+TARGET_SAMPLE_FPS = 6.0
+MAX_SAMPLES = 700          # longer videos are sampled more sparsely
+ORB_FEATURES = 1200
+RATIO_TEST = 0.75
+MIN_INLIERS = 20           # homography inliers needed to call it the same page
+MIN_INLIER_RATIO = 0.35
+MIN_FEATURES = 60          # frames with fewer features are too blurry/empty to use
+MIN_PAGE_SECONDS = 0.5     # a page must be visible at least this long
+REFINE_TOP = 3             # best samples per page to refine at full resolution
+
+
+@dataclass
+class Sample:
+    frame_idx: int
+    time_s: float
+    sharpness: float
+    score: float
+    bbox: tuple[float, float, float, float]  # x0, y0, x1, y1 as fractions of the frame
+    pts: np.ndarray | None
+    desc: np.ndarray | None
+
+
+@dataclass
+class Page:
+    """One detected sheet of paper."""
+    number: int
+    frame_idx: int
+    time_s: float
+    image: np.ndarray            # full-resolution BGR still
+    seconds_visible: float
+    sharpness: float
+
+
+@dataclass
+class _Cluster:
+    members: list[Sample] = field(default_factory=list)
+    best: Sample | None = None
+    last: Sample | None = None
+
+    def add(self, s: Sample) -> None:
+        self.members.append(s)
+        self.last = s
+        if self.best is None or s.score > self.best.score:
+            self.best = s
+
+
+# --------------------------------------------------------------------------
+# per-frame analysis
+# --------------------------------------------------------------------------
+
+def _paper_mask(bgr: np.ndarray) -> tuple[np.ndarray, bool]:
+    """Mask of the sheet of paper. Returns (mask, found); mask is all-ones if not found."""
+    h, w = bgr.shape[:2]
+    hsv = cv2.cvtColor(bgr, cv2.COLOR_BGR2HSV)
+    val = cv2.GaussianBlur(hsv[..., 2], (5, 5), 0)
+    thr, _ = cv2.threshold(val, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    raw = ((val > thr) & (hsv[..., 1] < 90)).astype(np.uint8)
+    k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
+    raw = cv2.morphologyEx(raw, cv2.MORPH_OPEN, k)
+    contours, _ = cv2.findContours(raw, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    full = np.ones((h, w), np.uint8)
+    if not contours:
+        return full, False
+    biggest = max(contours, key=cv2.contourArea)
+    hull = cv2.convexHull(biggest)
+    area = cv2.contourArea(hull) / float(h * w)
+    if area < 0.06 or area > 0.97:
+        return full, False
+    mask = np.zeros((h, w), np.uint8)
+    cv2.fillConvexPoly(mask, hull, 1)
+    return mask, True
+
+
+def _sharpness(gray: np.ndarray, mask: np.ndarray | None = None) -> float:
+    lap = cv2.Laplacian(gray, cv2.CV_32F, ksize=3)
+    if mask is None:
+        return float(lap.var())
+    vals = lap[mask > 0]
+    return float(vals.var()) if vals.size else 0.0
+
+
+def _analyse(bgr_small: np.ndarray, orb: cv2.ORB, frame_idx: int, t: float) -> Sample:
+    h, w = bgr_small.shape[:2]
+    gray = cv2.cvtColor(bgr_small, cv2.COLOR_BGR2GRAY)
+    mask, found = _paper_mask(bgr_small)
+    # shrink a little so the paper edge itself doesn't count as "detail"
+    inner = cv2.erode(mask, np.ones((7, 7), np.uint8)) if found else mask
+    sharp = _sharpness(gray, inner)
+
+    x, y, bw, bh = cv2.boundingRect(mask)
+    area = float(mask.sum()) / (h * w)
+    score = sharp * np.sqrt(area)
+    if found:
+        # penalise pages running off the edge of the frame
+        touching = sum([x <= 1, y <= 1, x + bw >= w - 1, y + bh >= h - 1])
+        score *= (1.0, 0.9, 0.6, 0.4, 0.3)[touching]
+
+    kps, desc = orb.detectAndCompute(gray, inner * 255)
+    pts = np.float32([k.pt for k in kps]) if kps else None
+    return Sample(frame_idx, t, sharp, float(score),
+                  (x / w, y / h, (x + bw) / w, (y + bh) / h), pts, desc)
+
+
+def _shrink(frame: np.ndarray) -> np.ndarray:
+    h, w = frame.shape[:2]
+    s = ANALYSIS_LONG_SIDE / max(h, w)
+    if s >= 1:
+        return frame
+    return cv2.resize(frame, (round(w * s), round(h * s)), interpolation=cv2.INTER_AREA)
+
+
+# --------------------------------------------------------------------------
+# page grouping
+# --------------------------------------------------------------------------
+
+_matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
+
+
+def _same_page(a: Sample, b: Sample) -> bool:
+    if a.desc is None or b.desc is None or len(a.desc) < MIN_INLIERS or len(b.desc) < MIN_INLIERS:
+        return False
+    good = [m[0] for m in _matcher.knnMatch(a.desc, b.desc, k=2)
+            if len(m) == 2 and m[0].distance < RATIO_TEST * m[1].distance]
+    if len(good) < MIN_INLIERS:
+        return False
+    src = a.pts[[m.queryIdx for m in good]]
+    dst = b.pts[[m.trainIdx for m in good]]
+    H, inl = cv2.findHomography(src, dst, cv2.RANSAC, 4.0)
+    if H is None:
+        return False
+    n = int(inl.sum())
+    if n < MIN_INLIERS or n / len(good) < MIN_INLIER_RATIO:
+        return False
+    det = abs(np.linalg.det(H[:2, :2]))      # reject degenerate "collapse" fits
+    return 0.05 < det < 20
+
+
+def _find_cluster(s: Sample, clusters: list[_Cluster], current: _Cluster | None) -> _Cluster | None:
+    order = ([current] if current else []) + [c for c in clusters if c is not current]
+    for c in order:
+        if _same_page(s, c.best) or (c.last is not c.best and _same_page(s, c.last)):
+            return c
+    return None
+
+
+def _group(samples: list[Sample]) -> list[_Cluster]:
+    clusters: list[_Cluster] = []
+    current: _Cluster | None = None
+    for s in samples:
+        c = _find_cluster(s, clusters, current)
+        if c is None:
+            c = _Cluster()
+            clusters.append(c)
+        c.add(s)
+        current = c
+
+    # merge groups that turned out to be the same page (e.g. a blurry start)
+    merged = True
+    while merged:
+        merged = False
+        for i in range(len(clusters)):
+            for j in range(i + 1, len(clusters)):
+                if _same_page(clusters[i].best, clusters[j].best):
+                    for m in clusters[j].members:
+                        clusters[i].add(m)
+                    clusters[i].members.sort(key=lambda m: m.frame_idx)
+                    del clusters[j]
+                    merged = True
+                    break
+            if merged:
+                break
+    return clusters
+
+
+def _usable(samples: list[Sample]) -> list[Sample]:
+    """Frames with too little detail to recognise (motion blur, no paper) are ignored."""
+    return [s for s in samples if s.desc is not None and len(s.desc) >= MIN_FEATURES]
+
+
+# --------------------------------------------------------------------------
+# public API
+# --------------------------------------------------------------------------
+
+def extract_pages(
+    video_path: str | Path,
+    progress: Callable[[str], None] | None = None,
+) -> list[Page]:
+    """Return one sharp full-resolution still per sheet of paper, in order of first appearance."""
+    say = progress or (lambda _msg: None)
+    video_path = str(video_path)
+
+    cap = cv2.VideoCapture(video_path)
+    if not cap.isOpened():
+        raise ValueError("Could not open that file as a video.")
+    fps = cap.get(cv2.CAP_PROP_FPS) or 30.0
+    if not 1 <= fps <= 240:
+        fps = 30.0
+    n_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT) or 0)
+    step = max(1, round(fps / TARGET_SAMPLE_FPS))
+    if n_frames > 0:
+        step = max(step, int(np.ceil(n_frames / MAX_SAMPLES)))
+    sample_dt = step / fps
+
+    # ---- pass 1: analyse sampled frames at low resolution
+    say("Scanning the video…")
+    orb = cv2.ORB_create(nfeatures=ORB_FEATURES)
+    samples: list[Sample] = []
+    idx = 0
+    while True:
+        if not cap.grab():
+            break
+        if idx % step == 0:
+            ok, frame = cap.retrieve()
+            if ok and frame is not None:
+                samples.append(_analyse(_shrink(frame), orb, idx, idx / fps))
+        idx += 1
+    cap.release()
+    if not samples:
+        raise ValueError("No frames could be read from that video.")
+
+    # ---- group into pages
+    say("Working out which pages are which…")
+    clusters = _group(_usable(samples))
+    min_members = max(2, int(round(MIN_PAGE_SECONDS / sample_dt)))
+    clusters = [c for c in clusters if len(c.members) >= min_members]
+    clusters.sort(key=lambda c: c.members[0].frame_idx)
+    log.info("%d samples -> %d pages", len(samples), len(clusters))
+    if not clusters:
+        return []
+
+    # ---- pass 2: full-resolution, every-frame search around each page's best samples
+    say(f"Found {len(clusters)} page{'s' if len(clusters) != 1 else ''} — picking the sharpest frames…")
+    wanted: dict[int, list[tuple[int, Sample]]] = {}
+    for ci, c in enumerate(clusters):
+        for s in sorted(c.members, key=lambda m: m.score, reverse=True)[:REFINE_TOP]:
+            for f in range(max(0, s.frame_idx - step + 1), s.frame_idx + step):
+                wanted.setdefault(f, []).append((ci, s))
+    last_wanted = max(wanted)
+
+    best: dict[int, tuple[float, int, np.ndarray]] = {}
+    cap = cv2.VideoCapture(video_path)
+    idx = 0
+    while idx <= last_wanted and cap.grab():
+        if idx in wanted:
+            ok, frame = cap.retrieve()
+            if ok and frame is not None:
+                gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+                h, w = gray.shape
+                seen = set()
+                for ci, s in wanted[idx]:
+                    if ci in seen:
+                        continue
+                    seen.add(ci)
+                    x0, y0, x1, y1 = s.bbox
+                    roi = gray[int(y0 * h):max(int(y1 * h), int(y0 * h) + 8),
+                               int(x0 * w):max(int(x1 * w), int(x0 * w) + 8)]
+                    # weight by the sample's framing score so a cut-off page doesn't win on sharpness alone
+                    sc = _sharpness(roi) * (s.score / max(s.sharpness, 1e-6))
+                    if ci not in best or sc > best[ci][0]:
+                        best[ci] = (sc, idx, frame.copy())
+        idx += 1
+    cap.release()
+
+    pages = []
+    for ci, c in enumerate(clusters):
+        if ci not in best:
+            continue
+        _, fidx, image = best[ci]
+        pages.append(Page(
+            number=len(pages) + 1,
+            frame_idx=fidx,
+            time_s=fidx / fps,
+            image=image,
+            seconds_visible=len(c.members) * sample_dt,
+            sharpness=c.best.sharpness,
+        ))
+    return pages
+
+
+def save_pages(pages: list[Page], out_dir: str | Path, jpeg_quality: int = 95) -> list[Path]:
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for p in pages:
+        path = out / f"page_{p.number:02d}.jpg"
+        cv2.imwrite(str(path), p.image, [cv2.IMWRITE_JPEG_QUALITY, jpeg_quality])
+        paths.append(path)
+    return paths
