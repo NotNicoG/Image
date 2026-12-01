@@ -58,13 +58,17 @@ python -m pagepicker my_video.mp4 -o stills/
 1. Sample ~6 frames per second. In each, find the paper (largest bright,
    unsaturated region), measure its sharpness (variance of the Laplacian) and
    compute ORB features inside it.
-2. Ignore frames with almost no detail (page swaps, motion blur).
+2. Ignore frames that can't be trusted: almost no detail (motion blur), out of
+   focus, or mid-transition. A frame only counts if it clearly matches the
+   samples just before and after it, so a frame caught between two pages
+   (scrolling, swapping, one page ghosted over another) is never used, even if
+   it looks sharp.
 3. Group frames into pages: two frames show the same page if their features
    fit one homography. This is what distinguishes pages and de-duplicates
    repeats.
 4. For each page, re-scan *every* frame around its best samples at full
    resolution and keep the sharpest, with a penalty for pages cut off by the
-   frame edge.
+   frame edge. Only frames from inside a steady hold are considered.
 
 Stills are sent as files rather than photos so Telegram doesn't recompress them.
 

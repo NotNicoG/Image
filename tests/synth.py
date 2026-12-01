@@ -64,14 +64,20 @@ def _background(rng: np.random.Generator) -> np.ndarray:
     return bg
 
 
-def make_video(path: str, order=(0, 1, 2, 3, 0), hold_s=2.4, swap_s=0.7, seed=1, worksheet=False):
-    """Write the video; returns a list of (page_id or None, blur_sigma) per frame."""
+def make_video(path: str, order=(0, 1, 2, 3, 0), hold_s=2.4, swap_s=0.7, seed=1, worksheet=False, fade=False):
+    """Write the video; returns a list of (page_id or None, blur_sigma) per frame.
+
+    fade=True replaces the blurry slide between pages with a crisp cross-fade (the two pages
+    ghosted over each other) and makes the held pages slightly soft, so a ghosted in-between
+    frame is tempting for a picker that only looks at sharpness.
+    """
     rng = np.random.default_rng(seed)
     pages = {p: render_page(100 + p, worksheet=worksheet) for p in set(order)}
     bg = _background(rng)
     out = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
     schedule = []
     hold, swap = int(hold_s * FPS), int(swap_s * FPS)
+    prev_clean = bg
 
     for shown, pid in enumerate(order):
         page = pages[pid]
@@ -87,7 +93,7 @@ def make_video(path: str, order=(0, 1, 2, 3, 0), hold_s=2.4, swap_s=0.7, seed=1,
             dx = 14 * np.sin(1.7 * t + phase[1])
             dy = 10 * np.sin(2.1 * t + phase[2])
             persp = 0.00012 * np.sin(0.9 * t + phase[3])
-            if in_swap:                               # page slides in from the right, fast
+            if in_swap and not fade:                  # page slides in from the right, fast
                 dx += (1 - f / swap) ** 2 * 900
             M = cv2.getRotationMatrix2D((pw / 2, ph / 2), ang, scale)
             M = np.vstack([M, [0, 0, 1]])
@@ -98,13 +104,19 @@ def make_video(path: str, order=(0, 1, 2, 3, 0), hold_s=2.4, swap_s=0.7, seed=1,
             mask = cv2.warpPerspective(np.full((ph, pw), 255, np.uint8), Hm, (W, H))
             frame[mask > 127] = warped[mask > 127]
 
-            if in_swap:
+            clean = frame
+            if in_swap and fade:
+                sigma = 0.3
+                a = (f + 1) / (swap + 1)
+                frame = cv2.addWeighted(clean, a, prev_clean, 1 - a, 0)
+            elif in_swap:
                 sigma = 4.0
                 k = np.zeros((1, 31), np.float32); k[:] = 1 / 31     # motion blur
                 frame = cv2.filter2D(frame, -1, k)
             else:
                 pos = (f - swap) / hold
-                sigma = 0.25 + 9.0 * abs(pos - sharp_at)             # focus drifts
+                sigma = (0.9 + 3.0 * abs(pos - sharp_at)) if fade else (0.25 + 9.0 * abs(pos - sharp_at))
+                prev_clean = clean
             frame = cv2.GaussianBlur(frame, (0, 0), sigma)
             frame = np.clip(frame + rng.normal(0, 2.0, frame.shape), 0, 255).astype(np.uint8)
             out.write(frame)

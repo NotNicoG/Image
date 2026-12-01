@@ -35,3 +35,12 @@ def test_pages_sharing_a_header_and_footer_stay_separate(tmp_path):
     schedule = make_video(video, order=(0, 1, 2, 3, 4, 0), worksheet=True)
     pages = extract_pages(video)
     assert [schedule[p.frame_idx][0] for p in pages] == [0, 1, 2, 3, 4]
+
+
+def test_ghosted_frames_between_pages_are_never_chosen(tmp_path):
+    # Crisp cross-fades between slightly soft pages: the in-between frames are the sharpest
+    # in the video, and must still not be picked or cause pages to be merged.
+    video = str(tmp_path / "v.mp4")
+    schedule = make_video(video, order=(0, 1, 2, 3), worksheet=True, seed=2, fade=True, hold_s=1.6)
+    pages = extract_pages(video)
+    assert [schedule[p.frame_idx][0] for p in pages] == [0, 1, 2, 3]

@@ -5,7 +5,8 @@ Pipeline
 1. Sample the video a few times per second. For each sample, find the paper
    (largest bright, unsaturated blob), measure how sharp it is, and compute
    ORB features inside it.
-2. Drop samples with almost no detail (pages being swapped, hands moving).
+2. Drop samples with almost no detail, out-of-focus samples, and samples where the
+   picture is changing (pages being swapped, scrolled or faded into one another).
 3. Group the remaining samples into pages: two samples show the same page if
    their features agree on a single homography. Showing a page twice still
    yields one group.
@@ -37,6 +38,10 @@ MIN_COVERAGE = 0.5         # share of detailed grid cells that must contain matc
 MIN_FEATURES = 60          # frames with fewer features are too blurry/empty to use
 LOCAL_WINDOW_S = 1.5       # a frame is compared with others this close in time...
 LOCAL_FEATURE_RATIO = 0.7  # ...and dropped if it has under this share of their detail
+THUMB_W = 64               # size of the tiny copy used to measure change between frames
+MIN_STILL_MOTION = 0.01    # change below this always counts as holding still
+STILL_FACTOR = 3.0         # ...as does anything within this multiple of the video's calm level
+STEADY_RATIO = 0.55        # a frame must match its neighbours this well, relative to the video's steady frames
 MIN_PAGE_SECONDS = 0.3     # a page must be visible at least this long
 REFINE_TOP = 3             # best samples per page to refine at full resolution
 
@@ -50,6 +55,9 @@ class Sample:
     bbox: tuple[float, float, float, float]  # x0, y0, x1, y1 as fractions of the frame
     pts: np.ndarray | None
     desc: np.ndarray | None
+    thumb: np.ndarray | None = None          # tiny grayscale copy, for measuring change
+    motion: float = 0.0                      # how much the picture differs from its neighbours (0-1)
+    link: float = 0.0                        # share of its features also found in both neighbours
 
 
 @dataclass
@@ -130,7 +138,26 @@ def _analyse(bgr_small: np.ndarray, orb: cv2.ORB, frame_idx: int, t: float) -> S
     kps, desc = orb.detectAndCompute(gray, inner * 255)
     pts = np.float32([k.pt for k in kps]) if kps else None
     return Sample(frame_idx, t, sharp, float(score),
-                  (x / w, y / h, (x + bw) / w, (y + bh) / h), pts, desc)
+                  (x / w, y / h, (x + bw) / w, (y + bh) / h), pts, desc, _thumb(gray))
+
+
+def _thumb(gray: np.ndarray) -> np.ndarray:
+    return cv2.resize(gray, (THUMB_W, THUMB_W), interpolation=cv2.INTER_AREA).astype(np.int16)
+
+
+def _change(a: np.ndarray, b: np.ndarray) -> float:
+    return float(np.abs(a - b).mean()) / 255.0
+
+
+def _measure_motion(samples: list[Sample]) -> float:
+    """Set each sample's motion (change versus the samples before and after) and return the
+    level above which a frame counts as "in transition" rather than a held page."""
+    for i, s in enumerate(samples):
+        near = [samples[j] for j in (i - 1, i + 1) if 0 <= j < len(samples)]
+        s.motion = max((_change(s.thumb, n.thumb) for n in near), default=0.0)
+    # Hand shake sets the baseline; swapping, scrolling or fading between pages is far above it.
+    calm = float(np.percentile([s.motion for s in samples], 40))
+    return max(MIN_STILL_MOTION, STILL_FACTOR * calm)
 
 
 def _shrink(frame: np.ndarray) -> np.ndarray:
@@ -229,19 +256,42 @@ def _group(samples: list[Sample]) -> list[_Cluster]:
     return clusters
 
 
-def _usable(samples: list[Sample]) -> list[Sample]:
+def _measure_links(samples: list[Sample]) -> float:
+    """Set each sample's link (how strongly it matches the samples just before and after it)
+    and return the level a frame must reach to count as part of a steadily held page.
+
+    A page that is being held shows the same content from one sample to the next. A frame in
+    the middle of a swap, scroll or fade does not, even when it looks sharp.
+    """
+    if len(samples) < 3:
+        for s in samples:
+            s.link = 1.0
+        return 0.0
+    pair = []
+    for a, b in zip(samples, samples[1:]):
+        n, cov = _match(a, b)
+        pair.append(n if cov >= MIN_COVERAGE else 0)
+    for i, s in enumerate(samples):
+        near = [pair[j] for j in (i - 1, i) if 0 <= j < len(pair)]
+        s.link = min(near) / max(1 if s.desc is None else len(s.desc), 1)
+    return STEADY_RATIO * float(np.percentile([s.link for s in samples], 75))
+
+
+def _usable(samples: list[Sample], still: float, steady: float) -> list[Sample]:
     """Keep only frames clear enough to recognise a page reliably.
 
-    Dropped: frames with almost no detail (no paper, motion blur), and frames with clearly
-    less detail than others within a second or so (out of focus, page still moving). Blurry
-    frames would never be chosen anyway, and they match other frames too weakly to be grouped.
+    Dropped: frames with almost no detail (no paper, motion blur); frames with clearly less
+    detail than others within a second or so (out of focus); and frames where the picture is
+    changing (pages being swapped, scrolled or faded into one another). In-between frames can
+    look sharp and resemble both neighbouring pages, so they must not be grouped or chosen.
     """
     counts = np.array([0 if s.desc is None else len(s.desc) for s in samples])
     times = np.array([s.time_s for s in samples])
     keep = []
     for i, s in enumerate(samples):
         lo, hi = np.searchsorted(times, [s.time_s - LOCAL_WINDOW_S, s.time_s + LOCAL_WINDOW_S])
-        if counts[i] >= MIN_FEATURES and counts[i] >= LOCAL_FEATURE_RATIO * counts[lo:hi].max():
+        if (counts[i] >= MIN_FEATURES and counts[i] >= LOCAL_FEATURE_RATIO * counts[lo:hi].max()
+                and s.motion <= still and s.link >= steady):
             keep.append(s)
     return keep
 
@@ -289,7 +339,9 @@ def extract_pages(
 
     # ---- group into pages
     say("Working out which pages are which…")
-    clusters = _group(_usable(samples))
+    still = _measure_motion(samples)
+    steady = _measure_links(samples)
+    clusters = _group(_usable(samples, still, steady))
     min_members = max(2, int(round(MIN_PAGE_SECONDS / sample_dt)))
     usable = sum(len(c.members) for c in clusters)
     for c in clusters:                      # logged so a missed page can be diagnosed afterwards
@@ -299,17 +351,27 @@ def extract_pages(
                  "" if kept else " (seen too briefly)")
     clusters = [c for c in clusters if len(c.members) >= min_members]
     clusters.sort(key=lambda c: c.members[0].frame_idx)
-    log.info("%.1fs video, %d samples (%d usable) -> %d pages",
-             samples[-1].time_s, len(samples), usable, len(clusters))
+    log.info("%.1fs video, %d samples (%d usable, stillness limit %.3f) -> %d pages",
+             samples[-1].time_s, len(samples), usable, still, len(clusters))
     if not clusters:
         return []
 
     # ---- pass 2: full-resolution, every-frame search around each page's best samples
     say(f"Found {len(clusters)} page{'s' if len(clusters) != 1 else ''} — picking the sharpest frames…")
+    member_idx = [{m.frame_idx for m in c.members} for c in clusters]
     wanted: dict[int, list[tuple[int, Sample]]] = {}
     for ci, c in enumerate(clusters):
-        for s in sorted(c.members, key=lambda m: m.score, reverse=True)[:REFINE_TOP]:
-            for f in range(max(0, s.frame_idx - step + 1), s.frame_idx + step):
+        # Prefer samples from the middle of a hold (steady neighbours on both sides) over ones
+        # at its edges, which sit next to a transition.
+        inner = [m for m in c.members
+                 if m.frame_idx - step in member_idx[ci] and m.frame_idx + step in member_idx[ci]]
+        for s in sorted(inner or c.members, key=lambda m: m.score / (1 + (m.motion / still) ** 2),
+                        reverse=True)[:REFINE_TOP]:
+            # Only look at in-between frames on a side where the next sample is the same
+            # steady page; beyond the edge of a hold, frames may be mid-transition.
+            lo = s.frame_idx - step + 1 if s.frame_idx - step in member_idx[ci] else s.frame_idx
+            hi = s.frame_idx + step - 1 if s.frame_idx + step in member_idx[ci] else s.frame_idx
+            for f in range(max(0, lo), hi + 1):
                 wanted.setdefault(f, []).append((ci, s))
     last_wanted = max(wanted)
 
@@ -322,11 +384,16 @@ def extract_pages(
             if ok and frame is not None:
                 gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
                 h, w = gray.shape
+                thumb = _thumb(gray)
                 seen = set()
                 for ci, s in wanted[idx]:
                     if ci in seen:
                         continue
                     seen.add(ci)
+                    # Must still look like the held page it was sampled from, not a frame
+                    # that has started moving or fading towards the next one.
+                    if idx != s.frame_idx and _change(thumb, s.thumb) > still:
+                        continue
                     x0, y0, x1, y1 = s.bbox
                     roi = gray[int(y0 * h):max(int(y1 * h), int(y0 * h) + 8),
                                int(x0 * w):max(int(x1 * w), int(x0 * w) + 8)]
