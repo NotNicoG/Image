@@ -2,6 +2,7 @@
 
 Configuration (environment variables, or a .env file next to this script):
   TELEGRAM_BOT_TOKEN   required – from @BotFather
+  ANTHROPIC_API_KEY    optional – if set, the pages are also sent to Claude to be solved
   ALLOWED_USER_IDS     optional – comma-separated Telegram user ids allowed to use the bot
   TELEGRAM_API_URL     optional – base URL of a self-hosted Bot API server (lifts the 20 MB limit)
 """
@@ -19,6 +20,7 @@ from telegram.constants import ChatAction
 from telegram.error import TelegramError
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
+import solver
 from pagepicker import extract_pages, save_pages
 
 log = logging.getLogger("pagepicker.bot")
@@ -28,7 +30,8 @@ CLOUD_DOWNLOAD_LIMIT = 20 * 1024 * 1024   # Telegram's hosted Bot API won't serv
 HELP = (
     "📄 Send me a video of you showing some sheets of paper.\n\n"
     "I'll work out how many different pages there are and send back the most "
-    "readable still of each one, as full-quality image files.\n\n"
+    "readable still of each one, as full-quality image files. Then I'll have "
+    "Claude solve the questions on them and send you the worked answers.\n\n"
     "Tips: hold each page steady for a second or two, fill the frame with it, "
     "and avoid glare. Videos up to 20 MB."
 )
@@ -134,7 +137,24 @@ async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                 finally:
                     for fh in handles:
                         fh.close()
-        await set_status(f"✅ {n} page{'s' if n != 1 else ''} found.")
+        plural = "s" if n != 1 else ""
+        if not solver.is_configured():
+            await set_status(f"✅ {n} page{plural} found. (Set ANTHROPIC_API_KEY to have Claude solve them.)")
+            return
+
+        await set_status(f"✅ {n} page{plural} found — Claude is solving them, this can take a few minutes…")
+        try:
+            answer = await solver.solve([p.image for p in pages])
+        except solver.SolveError as e:
+            await set_status(f"✅ {n} page{plural} found.\n⚠️ {e}")
+            return
+        except Exception:
+            log.exception("solve failed")
+            await set_status(f"✅ {n} page{plural} found.\n⚠️ Something went wrong asking Claude.")
+            return
+        for chunk in solver.split_for_telegram(answer):
+            await msg.reply_text(chunk)
+        await set_status(f"✅ {n} page{plural} found and solved.")
 
 
 async def handle_other(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:

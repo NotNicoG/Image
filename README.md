@@ -2,7 +2,9 @@
 
 A Telegram bot. You send it a video of yourself showing a few sheets of paper;
 it works out which pages are which and sends back the single most readable
-still of each one.
+still of each one. It then sends those stills to Claude (Fable 5.2, high
+effort) with a "solve these questions, show your work" prompt and texts you
+Claude's answer.
 
 ## Set it up (about 5 minutes)
 
@@ -12,6 +14,9 @@ still of each one.
    ```bash
    cp .env.example .env      # then paste your token into .env
    ```
+   For the solving step, also put an Anthropic API key in `.env` as
+   `ANTHROPIC_API_KEY` (create one at <https://platform.claude.com>; usage is
+   billed to that account). Without a key the bot just returns the stills.
 3. **Run.**
    ```bash
    pip install -r requirements.txt
@@ -62,6 +67,14 @@ python -m pagepicker my_video.mp4 -o stills/
    frame edge.
 
 Stills are sent as files rather than photos so Telegram doesn't recompress them.
+
+### The Claude step
+
+`solver.py` sends all the stills in one request, in the order shown, followed
+by the prompt (`PROMPT` at the top of the file — edit it there). Claude is told
+the reply will be shown as plain Telegram text, so it avoids Markdown and LaTeX
+and marks each result with "✅ Final answer:". Long replies are split across
+several messages. A reply can take a few minutes.
 
 ### Known limits
 
