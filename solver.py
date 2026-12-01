@@ -38,7 +38,14 @@ PROMPT = (
     "rearrange it one step per line. When substituting one equation into another, first write "
     "the expression with the substitution made and nothing simplified, then simplify on the "
     "following lines. A reader should never have to work out on scratch paper how one line "
-    "became the next. This is the one place to be generous with lines; keep the prose brief."
+    "became the next. This is the one place to be generous with lines; keep the prose brief.\n\n"
+    "Write it as the student's own finished homework, ready to hand in: their working and "
+    "answers in a plain, direct student voice (\"I substitute the budget constraint into "
+    "utility\"), with short connecting phrases between steps. Leave out anything a student "
+    "would not put on a hand-in: restating the question in full, remarks addressed to a "
+    "reader, tips, summaries, alternative methods, and notes about the images or about "
+    "yourself. Head each question with just its number as it appears on the page "
+    "(\"Question 2(a)\")."
 )
 
 # Used when LaTeX isn't installed: the reply is laid out by pdf_report.py, which understands
@@ -49,7 +56,7 @@ SYSTEM = (
     "- Write the working as plain lines of text. Put each equation step on its own line, "
     "indented by four spaces.\n"
     "- Give each final answer on its own line beginning with \">> \"; that line is drawn in a "
-    "highlighted box, so put only the answer itself there, without the words \"Final answer\".\n"
+    "box, so put only the answer itself there, without a label.\n"
     "- No Markdown, LaTeX, tables or emoji. Write math with Unicode symbols "
     "(×, ÷, ·, √, ², ₁, π, θ, ≤, ≈, →, ∫, Σ) and a/b for fractions, using brackets to keep "
     "it unambiguous.\n"

@@ -23,8 +23,8 @@ SYSTEM = (
     "- Start each question with \\section*{Question 1: ...}.\n"
     "- Typeset all mathematics properly: $...$ inline, and align* (or \\[ ... \\]) for worked "
     "steps, one step per line, with real fractions, roots, integrals and so on.\n"
-    "- Give each final answer as \\finalanswer{...}, which draws a highlighted box labelled "
-    "\"Final answer\". Its argument is text, so put maths inside $...$ (use \\dfrac for "
+    "- Give each final answer as \\finalanswer{...}, which draws a box round it. Put only the "
+    "answer itself there, without a label. Its argument is text, so put maths inside $...$ (use \\dfrac for "
     "fractions there). Do not put display environments inside it.\n"
     "- Available packages: amsmath, amssymb, array, xcolor. Use nothing else — no tikz, "
     "figures, siunitx, cancel or custom packages. Describe any diagram in words.\n"
@@ -41,12 +41,12 @@ _PREAMBLE = r"""\documentclass[11pt]{article}
 \setlength{\parindent}{0pt}
 \setlength{\parskip}{0.6em}
 \allowdisplaybreaks
-\definecolor{ansfill}{RGB}{255,240,130}
-\definecolor{ansline}{RGB}{200,160,0}
-\setlength{\fboxsep}{7pt}
-\newcommand{\finalanswer}[1]{\par\smallskip\noindent
-  \fcolorbox{ansline}{ansfill}{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{%
-  \textbf{Final answer:}\quad #1}}\par\medskip}
+\setlength{\fboxsep}{6pt}
+\newsavebox{\ansbox}
+% A plain box drawn round the answer, the way it is done by hand: snug if it fits on a line.
+\newcommand{\finalanswer}[1]{\par\smallskip\noindent\sbox{\ansbox}{#1}%
+  \ifdim\wd\ansbox<\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax \fbox{\usebox{\ansbox}}%
+  \else \fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule\relax}{#1}}\fi\par\medskip}
 % symbols Claude may type directly instead of as commands
 \DeclareUnicodeCharacter{00D7}{\ensuremath{\times}}
 \DeclareUnicodeCharacter{00F7}{\ensuremath{\div}}
@@ -70,8 +70,22 @@ _PREAMBLE = r"""\documentclass[11pt]{article}
 \DeclareUnicodeCharacter{03BC}{\ensuremath{\mu}}
 \DeclareUnicodeCharacter{2705}{}
 \begin{document}
-{\LARGE\bfseries Solutions}\par\medskip
+@@HEADER@@
 """
+
+
+_TEX_ESCAPES = {"\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#": r"\#", "_": r"\_",
+                "{": r"\{", "}": r"\}", "~": r"\textasciitilde{}", "^": r"\textasciicircum{}"}
+
+
+def _header() -> str:
+    """Top of the page, laid out like a typed homework hand-in. HOMEWORK_NAME is optional."""
+    esc = lambda t: "".join(_TEX_ESCAPES.get(c, c) for c in t)   # noqa: E731
+    name = os.environ.get("HOMEWORK_NAME", "").strip()
+    course = os.environ.get("HOMEWORK_COURSE", "Macroeconomics of Inequality").strip()
+    left = esc(name) if name else esc(course)
+    right = esc(course) + r" \textemdash{} Homework" if name else "Homework"
+    return r"\noindent " + left + r"\hfill " + right + r"\par\smallskip\hrule\medskip"
 
 
 class LatexError(Exception):
@@ -94,7 +108,7 @@ def _body(text: str) -> str:
 def build_pdf(text: str, timeout_s: int = 90) -> bytes:
     with tempfile.TemporaryDirectory(prefix="tex_") as tmp:
         tex = Path(tmp) / "solutions.tex"
-        tex.write_text(_PREAMBLE + _body(text) + "\n\\end{document}\n", encoding="utf-8")
+        tex.write_text(_PREAMBLE.replace("@@HEADER@@", _header()) + _body(text) + "\n\\end{document}\n", encoding="utf-8")
         # Shell escape off and file access confined to this folder: the content is model output.
         env = dict(os.environ, openin_any="p", openout_any="p")
         try:

@@ -2,7 +2,7 @@
 
 Claude writes a tiny line-based markup (see solver.SYSTEM):
     # Heading            a question heading
-    >> text              a final answer, drawn in a highlighted box
+    >> text              a final answer, drawn in a box
     anything else        a line of working; blank lines separate paragraphs
 """
 
@@ -23,7 +23,7 @@ def _clean(line: str) -> str:
     return line.replace("\t", "    ")
 
 
-def build_pdf(text: str, title: str = "Solutions") -> bytes:
+def build_pdf(text: str, title: str = "Macroeconomics of Inequality: Homework") -> bytes:
     pdf = FPDF(format="A4")
     pdf.set_margins(18, 16, 18)
     pdf.set_auto_page_break(True, margin=16)
@@ -37,8 +37,8 @@ def build_pdf(text: str, title: str = "Solutions") -> bytes:
             s = "".join(c for c in s if ord(c) in known or c == " ")
         pdf.multi_cell(0, kw.pop("h", LINE_MM), s, new_x="LMARGIN", new_y="NEXT", **kw)
 
-    pdf.set_font("DejaVu", "B", 18)
-    write(title, h=9)
+    pdf.set_font("DejaVu", "B", 13)
+    write(title, h=8)
     pdf.ln(3)
 
     for raw in text.splitlines():
@@ -55,9 +55,8 @@ def build_pdf(text: str, title: str = "Solutions") -> bytes:
         elif line.startswith(">>"):
             pdf.ln(1.5)
             pdf.set_font("DejaVu", "B", BODY_PT + 1)
-            pdf.set_fill_color(255, 240, 130)
-            pdf.set_draw_color(200, 160, 0)
-            write("Final answer:  " + line[2:].strip(), h=8.5, fill=True, border=1, padding=(1.5, 3))
+            pdf.set_draw_color(0, 0, 0)
+            write(line[2:].strip(), h=8.5, border=1, padding=(1.5, 3))
             pdf.ln(2.5)
         else:
             pdf.set_font("DejaVu", "", BODY_PT)

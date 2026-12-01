@@ -91,7 +91,9 @@ Stills are sent as files rather than photos so Telegram doesn't recompress them.
 by the prompt (`PROMPT` at the top of the file — edit it there).
 
 The answer comes back as `solutions.pdf`: a heading per question, the working,
-and each final answer in a highlighted box. How it is typeset depends on where
+and each final answer boxed, written and laid out like a typed homework
+hand-in (set `HOMEWORK_NAME` to put a name in the header, `HOMEWORK_COURSE` to
+change the course). How it is typeset depends on where
 the bot runs:
 
 - **With LaTeX installed** (`pdflatex`; the Docker image includes it): Claude
