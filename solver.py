@@ -30,7 +30,15 @@ PROMPT = (
     "the constraint into the objective and take a first-order condition, or set a marginal "
     "rate of substitution equal to a price ratio; do not use Lagrangians, dynamic programming "
     "or other graduate-level machinery. If a question itself asks for a particular method, use "
-    "that method. Where a result has an economic meaning, say what it is in a sentence."
+    "that method. Where a result has an economic meaning, say what it is in a sentence.\n\n"
+    "Write out the intermediate algebra instead of jumping to simplified results, so that "
+    "each line follows from the one before by a single visible operation. For example, when "
+    "taking a first-order condition: write the function being differentiated, then the "
+    "derivative exactly as it comes out of differentiating, set equal to zero, and only then "
+    "rearrange it one step per line. When substituting one equation into another, first write "
+    "the expression with the substitution made and nothing simplified, then simplify on the "
+    "following lines. A reader should never have to work out on scratch paper how one line "
+    "became the next. This is the one place to be generous with lines; keep the prose brief."
 )
 
 # Used when LaTeX isn't installed: the reply is laid out by pdf_report.py, which understands
