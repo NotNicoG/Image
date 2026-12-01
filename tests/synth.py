@@ -23,14 +23,25 @@ WORDS = ("invoice total amount due receipt account number statement balance paym
          "meeting agenda minutes action owner deadline budget forecast quarter").split()
 
 
-def render_page(seed: int, size=(620, 860)) -> np.ndarray:
+def render_page(seed: int, size=(620, 860), worksheet: bool = False) -> np.ndarray:
+    """worksheet=True gives every page the same header, footer and fonts (like pages of one
+    assignment), so only the body differs."""
     rng = random.Random(seed)
     img = Image.new("RGB", size, (250, 249, 245))
     d = ImageDraw.Draw(img)
-    title = ImageFont.truetype(FONT_BOLD, rng.choice([30, 36, 42]))
-    body = ImageFont.truetype(FONT, rng.choice([15, 17, 19]))
-    d.text((40, 36), " ".join(rng.sample(WORDS, 3)).upper(), font=title, fill=(15, 15, 20))
-    y = 110
+    if worksheet:
+        title, body = ImageFont.truetype(FONT_BOLD, 34), ImageFont.truetype(FONT, 17)
+        d.text((40, 36), "MATH 101 HOMEWORK 7", font=title, fill=(15, 15, 20))
+        d.text((40, 84), "Name: ____________   Date: ________   Show all work", font=body, fill=(25, 25, 30))
+        d.line([40, 112, size[0] - 40, 112], fill=(20, 20, 20), width=2)
+        d.text((40, size[1] - 40), "Department of Mathematics - Fall term - do not write below",
+               font=body, fill=(25, 25, 30))
+        y, size = 128, (size[0], size[1] - 30)
+    else:
+        title = ImageFont.truetype(FONT_BOLD, rng.choice([30, 36, 42]))
+        body = ImageFont.truetype(FONT, rng.choice([15, 17, 19]))
+        d.text((40, 36), " ".join(rng.sample(WORDS, 3)).upper(), font=title, fill=(15, 15, 20))
+        y = 110
     while y < size[1] - 50:
         if rng.random() < 0.12:
             y += 22
@@ -38,7 +49,7 @@ def render_page(seed: int, size=(620, 860)) -> np.ndarray:
         line = " ".join(rng.choices(WORDS, k=rng.randint(4, 9)))
         d.text((40 + rng.choice([0, 0, 30]), y), line[:60], font=body, fill=(25, 25, 30))
         y += body.size + 9
-    if seed % 2:
+    if seed % 2 and not worksheet:
         d.rectangle([380, 30, 580, 90], outline=(20, 20, 20), width=3)
     return cv2.cvtColor(np.array(img), cv2.COLOR_RGB2BGR)
 
@@ -53,10 +64,10 @@ def _background(rng: np.random.Generator) -> np.ndarray:
     return bg
 
 
-def make_video(path: str, order=(0, 1, 2, 3, 0), hold_s=2.4, swap_s=0.7, seed=1):
+def make_video(path: str, order=(0, 1, 2, 3, 0), hold_s=2.4, swap_s=0.7, seed=1, worksheet=False):
     """Write the video; returns a list of (page_id or None, blur_sigma) per frame."""
     rng = np.random.default_rng(seed)
-    pages = {p: render_page(100 + p) for p in set(order)}
+    pages = {p: render_page(100 + p, worksheet=worksheet) for p in set(order)}
     bg = _background(rng)
     out = cv2.VideoWriter(path, cv2.VideoWriter_fourcc(*"mp4v"), FPS, (W, H))
     schedule = []

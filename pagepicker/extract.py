@@ -32,8 +32,12 @@ ORB_FEATURES = 1200
 RATIO_TEST = 0.75
 MIN_INLIERS = 20           # homography inliers needed to call it the same page
 MIN_INLIER_RATIO = 0.35
+COVERAGE_GRID = 6          # the page is split into a 6x6 grid to check matches are spread out
+MIN_COVERAGE = 0.5         # share of detailed grid cells that must contain matches
 MIN_FEATURES = 60          # frames with fewer features are too blurry/empty to use
-MIN_PAGE_SECONDS = 0.5     # a page must be visible at least this long
+LOCAL_WINDOW_S = 1.5       # a frame is compared with others this close in time...
+LOCAL_FEATURE_RATIO = 0.7  # ...and dropped if it has under this share of their detail
+MIN_PAGE_SECONDS = 0.3     # a page must be visible at least this long
 REFINE_TOP = 3             # best samples per page to refine at full resolution
 
 
@@ -144,23 +148,48 @@ def _shrink(frame: np.ndarray) -> np.ndarray:
 _matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
 
 
-def _same_page(a: Sample, b: Sample) -> bool:
+def _coverage(pts: np.ndarray, inlier_pts: np.ndarray) -> float:
+    """Fraction of the page's detailed areas (grid cells with features) that contain agreeing features."""
+    lo, hi = pts.min(axis=0), pts.max(axis=0)
+    span = np.maximum(hi - lo, 1e-6)
+
+    def cells(p: np.ndarray, min_count: int) -> set[int]:
+        ij = np.minimum(((p - lo) / span * COVERAGE_GRID).astype(int), COVERAGE_GRID - 1)
+        ids, counts = np.unique(ij[:, 0] * COVERAGE_GRID + ij[:, 1], return_counts=True)
+        return set(ids[counts >= min_count].tolist())
+
+    textured = cells(pts, 5)
+    return len(textured & cells(inlier_pts, 1)) / max(len(textured), 1)
+
+
+def _match(a: Sample, b: Sample) -> tuple[int, float]:
+    """(inliers, coverage) of the best single-homography fit between two samples."""
     if a.desc is None or b.desc is None or len(a.desc) < MIN_INLIERS or len(b.desc) < MIN_INLIERS:
-        return False
+        return 0, 0.0
     good = [m[0] for m in _matcher.knnMatch(a.desc, b.desc, k=2)
             if len(m) == 2 and m[0].distance < RATIO_TEST * m[1].distance]
     if len(good) < MIN_INLIERS:
-        return False
+        return 0, 0.0
     src = a.pts[[m.queryIdx for m in good]]
     dst = b.pts[[m.trainIdx for m in good]]
     H, inl = cv2.findHomography(src, dst, cv2.RANSAC, 4.0)
     if H is None:
-        return False
-    n = int(inl.sum())
+        return 0, 0.0
+    keep = inl.ravel().astype(bool)
+    n = int(keep.sum())
     if n < MIN_INLIERS or n / len(good) < MIN_INLIER_RATIO:
-        return False
+        return 0, 0.0
     det = abs(np.linalg.det(H[:2, :2]))      # reject degenerate "collapse" fits
-    return 0.05 < det < 20
+    if not 0.05 < det < 20:
+        return 0, 0.0
+    # Pages of one document often share a header or footer. Those match perfectly but only
+    # in part of the page, so the agreement must be spread over the whole sheet.
+    return n, min(_coverage(a.pts, src[keep]), _coverage(b.pts, dst[keep]))
+
+
+def _same_page(a: Sample, b: Sample) -> bool:
+    n, cov = _match(a, b)
+    return n > 0 and cov >= MIN_COVERAGE
 
 
 def _find_cluster(s: Sample, clusters: list[_Cluster], current: _Cluster | None) -> _Cluster | None:
@@ -201,8 +230,20 @@ def _group(samples: list[Sample]) -> list[_Cluster]:
 
 
 def _usable(samples: list[Sample]) -> list[Sample]:
-    """Frames with too little detail to recognise (motion blur, no paper) are ignored."""
-    return [s for s in samples if s.desc is not None and len(s.desc) >= MIN_FEATURES]
+    """Keep only frames clear enough to recognise a page reliably.
+
+    Dropped: frames with almost no detail (no paper, motion blur), and frames with clearly
+    less detail than others within a second or so (out of focus, page still moving). Blurry
+    frames would never be chosen anyway, and they match other frames too weakly to be grouped.
+    """
+    counts = np.array([0 if s.desc is None else len(s.desc) for s in samples])
+    times = np.array([s.time_s for s in samples])
+    keep = []
+    for i, s in enumerate(samples):
+        lo, hi = np.searchsorted(times, [s.time_s - LOCAL_WINDOW_S, s.time_s + LOCAL_WINDOW_S])
+        if counts[i] >= MIN_FEATURES and counts[i] >= LOCAL_FEATURE_RATIO * counts[lo:hi].max():
+            keep.append(s)
+    return keep
 
 
 # --------------------------------------------------------------------------
@@ -250,9 +291,16 @@ def extract_pages(
     say("Working out which pages are which…")
     clusters = _group(_usable(samples))
     min_members = max(2, int(round(MIN_PAGE_SECONDS / sample_dt)))
+    usable = sum(len(c.members) for c in clusters)
+    for c in clusters:                      # logged so a missed page can be diagnosed afterwards
+        kept = len(c.members) >= min_members
+        log.info("  %s: %.1fs-%.1fs, %d samples%s", "page" if kept else "dropped",
+                 c.members[0].time_s, c.members[-1].time_s, len(c.members),
+                 "" if kept else " (seen too briefly)")
     clusters = [c for c in clusters if len(c.members) >= min_members]
     clusters.sort(key=lambda c: c.members[0].frame_idx)
-    log.info("%d samples -> %d pages", len(samples), len(clusters))
+    log.info("%.1fs video, %d samples (%d usable) -> %d pages",
+             samples[-1].time_s, len(samples), usable, len(clusters))
     if not clusters:
         return []
 

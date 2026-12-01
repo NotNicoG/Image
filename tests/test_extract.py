@@ -28,3 +28,10 @@ def test_single_page(tmp_path):
     pages = extract_pages(video)
     assert len(pages) == 1
     assert schedule[pages[0].frame_idx][0] == 2
+
+
+def test_pages_sharing_a_header_and_footer_stay_separate(tmp_path):
+    video = str(tmp_path / "v.mp4")
+    schedule = make_video(video, order=(0, 1, 2, 3, 4, 0), worksheet=True)
+    pages = extract_pages(video)
+    assert [schedule[p.frame_idx][0] for p in pages] == [0, 1, 2, 3, 4]
