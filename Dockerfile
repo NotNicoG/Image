@@ -8,5 +8,5 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY pagepicker pagepicker
 COPY fonts fonts
-COPY bot.py solver.py pdf_report.py latex_report.py ./
+COPY bot.py solver.py pdf_report.py latex_report.py big_download.py ./
 CMD ["python", "bot.py"]

@@ -45,12 +45,18 @@ To keep it private, send `/whoami` to the bot and put your id in
   per-image limit, e.g. 4K, are sent as overlapping full-detail pieces). The
   loss happens earlier: Telegram compresses videos when you send them. In the
   send screen, choose the highest quality setting, or send the video as a
-  *file* if it is under 20 MB. Each still's caption shows the size that
+  *file* to skip compression entirely. Each still's caption shows the size that
   arrived (e.g. 1920×1080).
-- Telegram only lets bots download files up to **20 MB**. Videos sent the
-  normal way are compressed by Telegram and usually fit (roughly a minute);
-  for bigger ones, run a [local Bot API server](https://github.com/tdlib/telegram-bot-api)
-  and set `TELEGRAM_API_URL`.
+- **Video size:** out of the box, Telegram only lets bots download files up
+  to **20 MB**. To accept bigger videos (up to `MAX_VIDEO_MB`, default 300):
+  1. Go to <https://my.telegram.org>, log in with your phone number, open
+     **API development tools** and create an app (any name).
+  2. Copy the **api_id** and **api_hash** it shows.
+  3. Set them as `TELEGRAM_API_ID` and `TELEGRAM_API_HASH` (in `.env`, or in
+     your host's variables).
+
+  Videos of 20 MB or less still download the ordinary way. Treat the api_hash
+  like a password.
 
 ## Without Telegram
 

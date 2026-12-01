@@ -4,7 +4,10 @@ Configuration (environment variables, or a .env file next to this script):
   TELEGRAM_BOT_TOKEN   required – from @BotFather
   ANTHROPIC_API_KEY    optional – if set, the pages are also sent to Claude to be solved
   ALLOWED_USER_IDS     optional – comma-separated Telegram user ids allowed to use the bot
-  TELEGRAM_API_URL     optional – base URL of a self-hosted Bot API server (lifts the 20 MB limit)
+  TELEGRAM_API_ID      optional – with TELEGRAM_API_HASH (both from https://my.telegram.org),
+  TELEGRAM_API_HASH               lets the bot take videos over 20 MB
+  MAX_VIDEO_MB         optional – largest video accepted when the two above are set (default 300)
+  TELEGRAM_API_URL     optional – base URL of a self-hosted Bot API server (another way past 20 MB)
 """
 
 from __future__ import annotations
@@ -20,6 +23,7 @@ from telegram.constants import ChatAction
 from telegram.error import TelegramError
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
+import big_download
 import latex_report
 import pdf_report
 import solver
@@ -35,7 +39,7 @@ HELP = (
     "readable still of each one, as full-quality image files. Then I'll have "
     "Claude solve the questions on them and send you the worked answers as a PDF.\n\n"
     "Tips: hold each page steady for a second or two, fill the frame with it, "
-    "and avoid glare. Videos up to 20 MB.\n\n"
+    "and avoid glare.\n\n"
     "For the sharpest text, pick the highest quality when sending: Telegram shrinks videos "
     "by default, and I can only work with what arrives. Each still's caption shows its size."
 )
@@ -79,12 +83,18 @@ async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
     media = msg.video or msg.video_note or msg.animation or msg.document
     if media is None:
         return
-    if media.file_size and media.file_size > CLOUD_DOWNLOAD_LIMIT and not context.bot_data["local_api"]:
+    size = media.file_size or 0
+    big = size > CLOUD_DOWNLOAD_LIMIT and not context.bot_data["local_api"]
+    if big and not big_download.is_configured():
         await msg.reply_text(
-            f"That video is {media.file_size / 1e6:.0f} MB, and Telegram only lets bots download "
-            "files up to 20 MB. Send it as a normal video (not as a file) so Telegram compresses it, "
-            "or record a shorter clip."
+            f"That video is {size / 1e6:.0f} MB, and this bot is currently limited to 20 MB. "
+            "To lift the limit, add TELEGRAM_API_ID and TELEGRAM_API_HASH (see the README). "
+            "Until then, send a shorter clip."
         )
+        return
+    max_mb = int(os.environ.get("MAX_VIDEO_MB", "300"))
+    if size > max_mb * 1024 * 1024:
+        await msg.reply_text(f"That video is {size / 1e6:.0f} MB; the limit is {max_mb} MB. Send a shorter clip.")
         return
 
     status = await msg.reply_text("Got it — downloading…")
@@ -104,13 +114,25 @@ async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         tmp_path = Path(tmp)
         video_path = tmp_path / "video"
         try:
-            tg_file = await media.get_file()
-            await tg_file.download_to_drive(video_path)
+            if big:
+                last = [0.0]
+
+                async def on_progress(done: int, total: int) -> None:
+                    now = loop.time()
+                    if now - last[0] > 3:          # Telegram limits how often a message can be edited
+                        last[0] = now
+                        await set_status(f"Downloading… {done / 1e6:.0f} of {total / 1e6:.0f} MB")
+
+                await big_download.download(context.bot.token, msg.chat_id, msg.chat.type == "private",
+                                            msg.message_id, video_path, on_progress)
+            else:
+                tg_file = await media.get_file()
+                await tg_file.download_to_drive(video_path)
             async with context.bot_data["busy"]:      # one video at a time; it's CPU heavy
                 await msg.chat.send_action(ChatAction.UPLOAD_DOCUMENT)
                 pages = await asyncio.to_thread(extract_pages, video_path, progress)
                 paths = await asyncio.to_thread(save_pages, pages, tmp_path / "out")
-        except ValueError as e:
+        except (ValueError, big_download.BigDownloadError) as e:
             await set_status(f"⚠️ {e}")
             return
         except Exception:
