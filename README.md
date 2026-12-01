@@ -3,8 +3,8 @@
 A Telegram bot. You send it a video of yourself showing a few sheets of paper;
 it works out which pages are which and sends back the single most readable
 still of each one. It then sends those stills to Claude (Fable 5.2, high
-effort) with a "solve these questions, show your work" prompt and texts you
-Claude's answer.
+effort) with a "solve these questions, show your work" prompt and sends you
+Claude's worked solutions as a PDF.
 
 ## Set it up (about 5 minutes)
 
@@ -72,9 +72,11 @@ Stills are sent as files rather than photos so Telegram doesn't recompress them.
 
 `solver.py` sends all the stills in one request, in the order shown, followed
 by the prompt (`PROMPT` at the top of the file — edit it there). Claude is told
-the reply will be shown as plain Telegram text, so it avoids Markdown and LaTeX
-and marks each result with "✅ Final answer:". Long replies are split across
-several messages. A reply can take a few minutes.
+to answer in a small line-based format, which `pdf_report.py` lays out as
+`solutions.pdf`: a heading per question, the working, and each final answer in a
+highlighted box. Math is written with Unicode symbols (x², √, ∫, a/b) rather
+than typeset equations. If the PDF can't be built, the answer is sent as text
+instead. A reply can take a few minutes.
 
 ### Known limits
 

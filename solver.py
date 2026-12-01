@@ -1,4 +1,4 @@
-"""Send the extracted page stills to Claude and return its worked solutions as text."""
+"""Send the extracted page stills to Claude and return its worked solutions (PDF markup, see SYSTEM)."""
 
 from __future__ import annotations
 
@@ -23,13 +23,18 @@ PROMPT = (
     "Imagine this is a homework assignment."
 )
 
-# Telegram shows the reply as plain text, so Markdown and LaTeX would arrive as raw symbols.
+# The reply is laid out as a PDF by pdf_report.py, which understands this small markup.
 SYSTEM = (
-    "Your reply is delivered as a plain-text Telegram message, which renders neither Markdown "
-    "nor LaTeX. Write plain text only: Unicode math symbols (×, ÷, √, ², π, ≤, →) instead of "
-    "LaTeX, and no Markdown syntax such as #, ** or backticks. Mark each final answer on its "
-    "own line starting with \"✅ Final answer:\". The images are stills from a video of the "
-    "pages, in the order they were shown."
+    "Your reply is typeset into a PDF by a simple program, so write it in exactly this format:\n"
+    "- Start each question with a heading line beginning with \"# \" (e.g. \"# Question 1: ...\").\n"
+    "- Write the working as plain lines of text. Put each equation step on its own line, "
+    "indented by four spaces.\n"
+    "- Give each final answer on its own line beginning with \">> \"; that line is drawn in a "
+    "highlighted box, so put only the answer itself there, without the words \"Final answer\".\n"
+    "- No Markdown, LaTeX, tables or emoji. Write math with Unicode symbols "
+    "(×, ÷, ·, √, ², ₁, π, θ, ≤, ≈, →, ∫, Σ) and a/b for fractions, using brackets to keep "
+    "it unambiguous.\n"
+    "The images are stills from a video of the pages, in the order they were shown."
 )
 
 

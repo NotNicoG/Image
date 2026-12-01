@@ -65,3 +65,10 @@ def test_split_respects_limit_and_keeps_text():
     assert len(chunks) > 1 and all(len(c) <= 4000 for c in chunks)
     assert "".join(c.replace("\n", "").replace(" ", "") for c in chunks) == text.replace("\n", "").replace(" ", "")
     assert solver.split_for_telegram("short") == ["short"]
+
+
+def test_pdf_builds_with_math_and_emoji():
+    import pdf_report
+    text = "# Question 1: x² − 4 = 0\n    x = ±√4\n>> x = ±2 ✅\n\n" + "\n".join(f"line {i} ∫₀^π" for i in range(120))
+    pdf = pdf_report.build_pdf(text)
+    assert pdf[:5] == b"%PDF-" and len(pdf) > 5000

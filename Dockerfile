@@ -3,5 +3,6 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY pagepicker pagepicker
-COPY bot.py solver.py ./
+COPY fonts fonts
+COPY bot.py solver.py pdf_report.py ./
 CMD ["python", "bot.py"]

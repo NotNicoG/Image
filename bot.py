@@ -20,6 +20,7 @@ from telegram.constants import ChatAction
 from telegram.error import TelegramError
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
+import pdf_report
 import solver
 from pagepicker import extract_pages, save_pages
 
@@ -31,7 +32,7 @@ HELP = (
     "📄 Send me a video of you showing some sheets of paper.\n\n"
     "I'll work out how many different pages there are and send back the most "
     "readable still of each one, as full-quality image files. Then I'll have "
-    "Claude solve the questions on them and send you the worked answers.\n\n"
+    "Claude solve the questions on them and send you the worked answers as a PDF.\n\n"
     "Tips: hold each page steady for a second or two, fill the frame with it, "
     "and avoid glare. Videos up to 20 MB."
 )
@@ -152,8 +153,13 @@ async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             log.exception("solve failed")
             await set_status(f"✅ {n} page{plural} found.\n⚠️ Something went wrong asking Claude.")
             return
-        for chunk in solver.split_for_telegram(answer):
-            await msg.reply_text(chunk)
+        try:
+            pdf = await asyncio.to_thread(pdf_report.build_pdf, answer)
+            await msg.reply_document(pdf, filename="solutions.pdf", caption="Worked solutions")
+        except Exception:
+            log.exception("PDF failed; sending the answer as text instead")
+            for chunk in solver.split_for_telegram(answer):
+                await msg.reply_text(chunk)
         await set_status(f"✅ {n} page{plural} found and solved.")
 
 
