@@ -46,8 +46,26 @@ def test_request_shape_and_reply():
     assert k["model"] == "claude-fable-5-2" and k["output_config"] == {"effort": "high"}
     assert "thinking" not in k and "temperature" not in k
     content = k["messages"][0]["content"]
-    assert [b["type"] for b in content] == ["text", "image", "text", "image", "text"]
     assert content[-1]["text"] == solver.PROMPT
+    sizes = [_size(b) for b in content if b["type"] == "image"]
+    # the 1280x720 frame goes untouched; the 4000x3000 one as an overview plus full-detail pieces
+    assert sizes[-1] == (1280, 720)
+    assert all(max(w, h) <= solver.MAX_IMAGE_SIDE and w * h <= solver.MAX_IMAGE_PIXELS for w, h in sizes)
+    pieces = sizes[1:-1]
+    assert len(pieces) >= 4 and sum(w * h for w, h in pieces) >= 4000 * 3000
+
+
+def _size(block):
+    import base64
+    import cv2
+    img = cv2.imdecode(np.frombuffer(base64.b64decode(block["source"]["data"]), np.uint8), cv2.IMREAD_COLOR)
+    return img.shape[1], img.shape[0]
+
+
+def test_frames_within_the_limit_are_not_resized():
+    for shape in ((1080, 1920, 3), (1920, 1080, 3), (720, 1280, 3)):
+        blocks = solver._page_blocks(np.full(shape, 128, np.uint8), 1)
+        assert len(blocks) == 2 and _size(blocks[1]) == (shape[1], shape[0])
 
 
 def test_refusal_is_reported():

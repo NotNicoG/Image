@@ -420,7 +420,7 @@ def extract_pages(
     return pages
 
 
-def save_pages(pages: list[Page], out_dir: str | Path, jpeg_quality: int = 95) -> list[Path]:
+def save_pages(pages: list[Page], out_dir: str | Path, jpeg_quality: int = 98) -> list[Path]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     paths = []

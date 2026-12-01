@@ -35,7 +35,9 @@ HELP = (
     "readable still of each one, as full-quality image files. Then I'll have "
     "Claude solve the questions on them and send you the worked answers as a PDF.\n\n"
     "Tips: hold each page steady for a second or two, fill the frame with it, "
-    "and avoid glare. Videos up to 20 MB."
+    "and avoid glare. Videos up to 20 MB.\n\n"
+    "For the sharpest text, pick the highest quality when sending: Telegram shrinks videos "
+    "by default, and I can only work with what arrives. Each still's caption shows its size."
 )
 
 
@@ -52,6 +54,11 @@ def _load_dotenv() -> None:
 def _allowed_ids() -> set[int]:
     raw = os.environ.get("ALLOWED_USER_IDS", "")
     return {int(x) for x in raw.replace(" ", "").split(",") if x}
+
+
+def _caption(page) -> str:
+    h, w = page.image.shape[:2]
+    return f"Page {page.number} (at {page.time_s:.1f}s, {w}×{h})"
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -127,13 +134,13 @@ async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
                 page, path = batch[0]
                 with open(path, "rb") as fh:
                     await msg.reply_document(fh, filename=path.name,
-                                             caption=f"Page {page.number} (at {page.time_s:.1f}s)")
+                                             caption=_caption(page))
             else:
                 handles = [open(path, "rb") for _, path in batch]
                 try:
                     await msg.reply_media_group([
                         InputMediaDocument(fh, filename=path.name,
-                                           caption=f"Page {page.number} (at {page.time_s:.1f}s)")
+                                           caption=_caption(page))
                         for fh, (page, path) in zip(handles, batch)
                     ])
                 finally:

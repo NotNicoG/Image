@@ -15,7 +15,9 @@ log = logging.getLogger(__name__)
 MODEL = "claude-fable-5-2"
 EFFORT = "high"
 MAX_TOKENS = 64000
-MAX_IMAGE_SIDE = 2576      # larger frames are shrunk before upload; plenty for reading text
+MAX_IMAGE_SIDE = 2576      # the most Claude reads per image: longest side, in pixels...
+MAX_IMAGE_PIXELS = 3_750_000   # ...and total pixels. Larger images are sent in pieces.
+TILE_OVERLAP = 0.12        # how much neighbouring pieces overlap, so no line is cut in half
 
 PROMPT = (
     "Look at the attached questions. Solve them. Show all your work and your steps. "
@@ -47,15 +49,49 @@ def is_configured() -> bool:
     return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
 
 
-def _encode(image: np.ndarray) -> str:
-    h, w = image.shape[:2]
-    scale = MAX_IMAGE_SIDE / max(h, w)
-    if scale < 1:
-        image = cv2.resize(image, (round(w * scale), round(h * scale)), interpolation=cv2.INTER_AREA)
-    ok, buf = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 92])
+def _jpeg(image: np.ndarray) -> dict:
+    # Near-lossless: top quality and no colour subsampling, so thin strokes stay crisp.
+    ok, buf = cv2.imencode(".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, 97,
+                                           cv2.IMWRITE_JPEG_SAMPLING_FACTOR, cv2.IMWRITE_JPEG_SAMPLING_FACTOR_444])
     if not ok:
         raise SolveError("Could not encode a page image.")
-    return base64.standard_b64encode(buf.tobytes()).decode("ascii")
+    return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                        "data": base64.standard_b64encode(buf.tobytes()).decode("ascii")}}
+
+
+def _fits(h: int, w: int) -> bool:
+    return max(h, w) <= MAX_IMAGE_SIDE and h * w <= MAX_IMAGE_PIXELS
+
+
+def _page_blocks(image: np.ndarray, number: int) -> list[dict]:
+    """Content blocks for one page, never giving Claude fewer pixels than the video had.
+
+    Claude reads images up to MAX_IMAGE_SIDE / MAX_IMAGE_PIXELS and shrinks anything larger.
+    A frame within that goes as it is. A larger one (4K video) goes as a shrunken overview plus
+    overlapping full-resolution pieces, so no detail is lost.
+    """
+    h, w = image.shape[:2]
+    if _fits(h, w):
+        return [{"type": "text", "text": f"Page {number}:"}, _jpeg(image)]
+
+    scale = min(MAX_IMAGE_SIDE / max(h, w), (MAX_IMAGE_PIXELS / (h * w)) ** 0.5)
+    overview = cv2.resize(image, (int(w * scale), int(h * scale)), interpolation=cv2.INTER_AREA)
+    rows = cols = 1
+    while not _fits(int(h / rows * (1 + TILE_OVERLAP)) + 1, int(w / cols * (1 + TILE_OVERLAP)) + 1):
+        if h / rows >= w / cols:
+            rows += 1
+        else:
+            cols += 1
+    blocks = [{"type": "text", "text": f"Page {number} (whole page, reduced):"}, _jpeg(overview)]
+    th, tw = h / rows, w / cols
+    for r in range(rows):
+        for c in range(cols):
+            y0 = max(0, int((r - TILE_OVERLAP / 2) * th)); y1 = min(h, int((r + 1 + TILE_OVERLAP / 2) * th))
+            x0 = max(0, int((c - TILE_OVERLAP / 2) * tw)); x1 = min(w, int((c + 1 + TILE_OVERLAP / 2) * tw))
+            blocks.append({"type": "text", "text": f"Page {number}, full-detail piece row {r + 1} of {rows}, "
+                                                   f"column {c + 1} of {cols} (pieces overlap slightly):"})
+            blocks.append(_jpeg(image[y0:y1, x0:x1]))
+    return blocks
 
 
 async def solve(images: list[np.ndarray], client: anthropic.AsyncAnthropic | None = None,
@@ -64,9 +100,8 @@ async def solve(images: list[np.ndarray], client: anthropic.AsyncAnthropic | Non
     client = client or anthropic.AsyncAnthropic()
     content: list[dict] = []
     for i, image in enumerate(images, 1):
-        content.append({"type": "text", "text": f"Page {i}:"})
-        content.append({"type": "image",
-                        "source": {"type": "base64", "media_type": "image/jpeg", "data": _encode(image)}})
+        content.extend(_page_blocks(image, i))
+        log.info("page %d sent to Claude at %dx%d", i, image.shape[1], image.shape[0])
     content.append({"type": "text", "text": PROMPT})
 
     try:
