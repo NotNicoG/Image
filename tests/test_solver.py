@@ -72,3 +72,16 @@ def test_pdf_builds_with_math_and_emoji():
     text = "# Question 1: x² − 4 = 0\n    x = ±√4\n>> x = ±2 ✅\n\n" + "\n".join(f"line {i} ∫₀^π" for i in range(120))
     pdf = pdf_report.build_pdf(text)
     assert pdf[:5] == b"%PDF-" and len(pdf) > 5000
+
+
+def test_latex_pdf_builds_and_tolerates_fences_and_errors():
+    import latex_report
+    import pytest
+    if not latex_report.available():
+        pytest.skip("pdflatex not installed")
+    body = ("```latex\n\\section*{Question 1}\n\\begin{align*}x &= \\frac{-b \\pm \\sqrt{b^2-4ac}}{2a}\\end{align*}\n"
+            "Typed × and a \\badcommand.\n\\finalanswer{$x = \\dfrac{1}{2}$}\n```")
+    pdf = latex_report.build_pdf(body)
+    assert pdf[:5] == b"%PDF-" and len(pdf) > 5000
+    with pytest.raises(latex_report.LatexError):
+        latex_report.build_pdf("\\input{/etc/passwd}")

@@ -23,7 +23,8 @@ PROMPT = (
     "Imagine this is a homework assignment."
 )
 
-# The reply is laid out as a PDF by pdf_report.py, which understands this small markup.
+# Used when LaTeX isn't installed: the reply is laid out by pdf_report.py, which understands
+# this small markup. With LaTeX, latex_report.SYSTEM is used instead.
 SYSTEM = (
     "Your reply is typeset into a PDF by a simple program, so write it in exactly this format:\n"
     "- Start each question with a heading line beginning with \"# \" (e.g. \"# Question 1: ...\").\n"
@@ -57,7 +58,8 @@ def _encode(image: np.ndarray) -> str:
     return base64.standard_b64encode(buf.tobytes()).decode("ascii")
 
 
-async def solve(images: list[np.ndarray], client: anthropic.AsyncAnthropic | None = None) -> str:
+async def solve(images: list[np.ndarray], client: anthropic.AsyncAnthropic | None = None,
+                system: str = SYSTEM) -> str:
     """Ask Claude to solve the questions on the pages. Returns its reply text."""
     client = client or anthropic.AsyncAnthropic()
     content: list[dict] = []
@@ -73,7 +75,7 @@ async def solve(images: list[np.ndarray], client: anthropic.AsyncAnthropic | Non
             model=MODEL,
             max_tokens=MAX_TOKENS,
             output_config={"effort": EFFORT},
-            system=SYSTEM,
+            system=system,
             messages=[{"role": "user", "content": content}],
             # If the model's safety filter declines, the API retries on a fallback model.
             betas=["server-side-fallback-2026-07-01"],

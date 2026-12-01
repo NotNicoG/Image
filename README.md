@@ -71,12 +71,21 @@ Stills are sent as files rather than photos so Telegram doesn't recompress them.
 ### The Claude step
 
 `solver.py` sends all the stills in one request, in the order shown, followed
-by the prompt (`PROMPT` at the top of the file — edit it there). Claude is told
-to answer in a small line-based format, which `pdf_report.py` lays out as
-`solutions.pdf`: a heading per question, the working, and each final answer in a
-highlighted box. Math is written with Unicode symbols (x², √, ∫, a/b) rather
-than typeset equations. If the PDF can't be built, the answer is sent as text
-instead. A reply can take a few minutes.
+by the prompt (`PROMPT` at the top of the file — edit it there).
+
+The answer comes back as `solutions.pdf`: a heading per question, the working,
+and each final answer in a highlighted box. How it is typeset depends on where
+the bot runs:
+
+- **With LaTeX installed** (`pdflatex`; the Docker image includes it): Claude
+  writes LaTeX and `latex_report.py` compiles it, so equations look like
+  written maths — stacked fractions, roots, integrals.
+- **Without LaTeX** (a plain `pip install` on your own machine): Claude writes
+  a simple text format and `pdf_report.py` lays it out, with maths as Unicode
+  symbols (x², √, a/b).
+
+If the PDF can't be built, the answer is sent as text instead. A reply can take
+a few minutes.
 
 ### Known limits
 

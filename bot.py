@@ -20,6 +20,7 @@ from telegram.constants import ChatAction
 from telegram.error import TelegramError
 from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
 
+import latex_report
 import pdf_report
 import solver
 from pagepicker import extract_pages, save_pages
@@ -145,7 +146,12 @@ async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
 
         await set_status(f"✅ {n} page{plural} found — Claude is solving them, this can take a few minutes…")
         try:
-            answer = await solver.solve([p.image for p in pages])
+            # With LaTeX installed, Claude writes LaTeX and equations are properly typeset;
+            # otherwise it writes a plain-text format that needs no extra software.
+            use_latex = latex_report.available()
+            answer = await solver.solve(
+                [p.image for p in pages],
+                system=latex_report.SYSTEM if use_latex else solver.SYSTEM)
         except solver.SolveError as e:
             await set_status(f"✅ {n} page{plural} found.\n⚠️ {e}")
             return
@@ -154,7 +160,8 @@ async def handle_video(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
             await set_status(f"✅ {n} page{plural} found.\n⚠️ Something went wrong asking Claude.")
             return
         try:
-            pdf = await asyncio.to_thread(pdf_report.build_pdf, answer)
+            builder = latex_report.build_pdf if use_latex else pdf_report.build_pdf
+            pdf = await asyncio.to_thread(builder, answer)
             await msg.reply_document(pdf, filename="solutions.pdf", caption="Worked solutions")
         except Exception:
             log.exception("PDF failed; sending the answer as text instead")
