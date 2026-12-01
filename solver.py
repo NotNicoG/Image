@@ -22,7 +22,15 @@ TILE_OVERLAP = 0.12        # how much neighbouring pieces overlap, so no line is
 PROMPT = (
     "Look at the attached questions. Solve them. Show all your work and your steps. "
     "Don't unnecessarily clutter the work. Highlight your final answer. "
-    "Imagine this is a homework assignment."
+    "Imagine this is a homework assignment.\n\n"
+    "The assignment is for an intermediate-level undergraduate economics course called "
+    "Macroeconomics of Inequality. Solve each question the way a strong student in that course "
+    "would, using the tools such a course teaches: algebra, basic single-variable calculus, "
+    "graphs described in words, and economic reasoning. For optimization problems, substitute "
+    "the constraint into the objective and take a first-order condition, or set a marginal "
+    "rate of substitution equal to a price ratio; do not use Lagrangians, dynamic programming "
+    "or other graduate-level machinery. If a question itself asks for a particular method, use "
+    "that method. Where a result has an economic meaning, say what it is in a sentence."
 )
 
 # Used when LaTeX isn't installed: the reply is laid out by pdf_report.py, which understands
