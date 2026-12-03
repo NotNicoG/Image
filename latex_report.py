@@ -20,7 +20,12 @@ SYSTEM = (
     "Your reply is compiled with pdflatex into a PDF, so reply with LaTeX only: just the "
     "document body, with no \\documentclass, preamble, \\begin{document} or code fences, and "
     "no commentary outside the LaTeX.\n"
-    "- Start each question with \\section*{Question 1: ...}.\n"
+    "- Start each question with \\section*{...} holding just its number, e.g. "
+    "\\section*{Question 2(a)}.\n"
+    "- Put the restated question next, inside \\question{...}, which sets it apart in "
+    "italics. Its argument is text, so put maths inside $...$; for multiple-choice options, "
+    "end each one with \\\\ so they sit on separate lines. Do not put display environments "
+    "or blank lines inside it.\n"
     "- Typeset all mathematics properly: $...$ inline, and align* (or \\[ ... \\]) for worked "
     "steps, one step per line, with real fractions, roots, integrals and so on.\n"
     "- Give each final answer as \\finalanswer{...}, which draws a box round it. Put only the "
@@ -42,6 +47,7 @@ _PREAMBLE = r"""\documentclass[11pt]{article}
 \setlength{\parskip}{0.6em}
 \allowdisplaybreaks
 \setlength{\fboxsep}{6pt}
+\newcommand{\question}[1]{\par\noindent\textit{#1}\par\medskip}
 \newsavebox{\ansbox}
 % A plain box drawn round the answer, the way it is done by hand: snug if it fits on a line.
 \newcommand{\finalanswer}[1]{\par\smallskip\noindent\sbox{\ansbox}{#1}%

@@ -52,10 +52,14 @@ PROMPT = (
     "Write it as the student's own finished homework, ready to hand in: their working and "
     "answers in a plain, direct student voice (\"I substitute the budget constraint into "
     "utility\"), with short connecting phrases between steps. Leave out anything a student "
-    "would not put on a hand-in: restating the question in full, remarks addressed to a "
-    "reader, tips, summaries, alternative methods, and notes about the images or about "
-    "yourself. Head each question with just its number as it appears on the page "
-    "(\"Question 2(a)\")."
+    "would not put on a hand-in: remarks addressed to a reader, tips, summaries, alternative "
+    "methods, and notes about the images or about yourself.\n\n"
+    "Head each question with just its number as it appears on the page (\"Question 2(a)\"). "
+    "Directly under the heading, before the answer, restate the question exactly as it is "
+    "written on the page: word for word, with its numbers and equations, and for multiple "
+    "choice all of the options with their letters. Do not paraphrase or shorten it. If part of "
+    "a question is unreadable in the image, copy what is legible and mark the gap with "
+    "[illegible] rather than guessing."
 )
 
 # Used when LaTeX isn't installed: the reply is laid out by pdf_report.py, which understands
